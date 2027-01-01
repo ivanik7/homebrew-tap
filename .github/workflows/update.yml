@@ -1,0 +1,45 @@
+name: Update casks
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-casks
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test updater
+        run: python3 -m unittest discover -s tests -v
+      - name: Check GitHub releases and verify new downloads
+        id: releases
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            python3 update_casks.py --verify
+          else
+            python3 update_casks.py
+          fi
+      - name: Publish verified updates
+        if: "!cancelled() && (steps.releases.outcome == 'success' || steps.releases.outcome == 'failure')"
+        run: |
+          git add -u -- Casks
+          if git diff --cached --quiet; then
+            echo "No verified changes to publish."
+            exit 0
+          fi
+          git diff --cached --check
+          for file in Casks/*.rb; do ruby -c "$file"; done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update verified cask releases"
+          git push origin HEAD:main
